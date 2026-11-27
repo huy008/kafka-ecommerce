@@ -2,8 +2,17 @@
 # Script tự động khởi động toàn bộ cụm Microservices Event-Driven trên Windows
 # ==============================================================================
 
+param(
+    [switch]$Cdc # Bật cờ này để chạy Order Service với PostgreSQL & Debezium CDC
+)
+
 Write-Host "==============================================================================" -ForegroundColor Cyan
 Write-Host "🚀 KHỞI ĐỘNG CỤM MICROSERVICES E-COMMERCE EVENT-DRIVEN (SPRING BOOT + KAFKA)" -ForegroundColor Cyan
+if ($Cdc) {
+    Write-Host "⚡ CHẾ ĐỘ: DEBEZIUM CHANGE DATA CAPTURE (ZERO-POLLING OUTBOX)" -ForegroundColor Magenta
+} else {
+    Write-Host "⏱️ CHẾ ĐỘ: SCHEDULED POLLING OUTBOX (DEFAULT DEV / IN-MEMORY)" -ForegroundColor Yellow
+}
 Write-Host "==============================================================================" -ForegroundColor Cyan
 
 # 1. Kiểm tra Kafka Docker
@@ -35,7 +44,11 @@ $scriptRoot = $PSScriptRoot
 
 foreach ($s in $services) {
     Write-Host "  -> Khởi động $($s.Title)..." -ForegroundColor Cyan
-    $cmd = "cd '$scriptRoot'; `$host.UI.RawUI.WindowTitle = '$($s.Title)'; .\mvnw.cmd spring-boot:run -pl $($s.Name)"
+    $profileArg = ""
+    if ($Cdc -and $s.Name -eq "order-service") {
+        $profileArg = " -Dspring-boot.run.profiles=cdc"
+    }
+    $cmd = "cd '$scriptRoot'; `$host.UI.RawUI.WindowTitle = '$($s.Title)'; .\mvnw.cmd spring-boot:run -pl $($s.Name)$profileArg"
     Start-Process powershell -ArgumentList "-NoExit", "-Command", $cmd
     Start-Sleep -Seconds 2
 }
@@ -47,6 +60,10 @@ Write-Host "🌐 MISSION CONTROL WEB DASHBOARD: http://localhost:8080" -Foregrou
 Write-Host "📖 SWAGGER DOCUMENTATION:        http://localhost:8080/swagger-ui.html" -ForegroundColor Green
 Write-Host "📊 KAFKA UI DASHBOARD:            http://localhost:8089" -ForegroundColor Green
 Write-Host "🔍 ZIPKIN DISTRIBUTED TRACING:    http://localhost:9411" -ForegroundColor Green
+Write-Host "⚡ DEBEZIUM CONNECT REST API:     http://localhost:8087" -ForegroundColor Green
 Write-Host "==============================================================================" -ForegroundColor Cyan
+if ($Cdc) {
+    Write-Host "💡 Đăng ký Debezium Outbox Connector: .\debezium\register-connector.ps1" -ForegroundColor Magenta
+}
 Write-Host "💡 Để dừng toàn bộ các service, hãy chạy: .\stop-all.ps1" -ForegroundColor Gray
 

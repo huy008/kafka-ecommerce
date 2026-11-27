@@ -69,3 +69,29 @@ logging:
     com.ecommerce: INFO
     org.apache.kafka: WARN
 
+# Transactional Outbox Strategy
+order:
+  outbox:
+    mode: polling # default: polling (H2 in-memory). Set to 'cdc' when running Debezium CDC
+
+---
+# Profile CDC: Zero-Polling Transactional Outbox with PostgreSQL WAL & Debezium Connect
+spring:
+  config:
+    activate:
+      on-profile: cdc
+  datasource:
+    url: jdbc:postgresql://localhost:5432/orderdb
+    driverClassName: org.postgresql.Driver
+    username: postgres
+    password: postgrespassword
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+
+order:
+  outbox:
+    mode: cdc
+

@@ -290,10 +290,38 @@ Framework phân tán giúp kết nối Kafka với các hệ thống khác (Data
 - **Source Connector:** Kéo dữ liệu từ nguồn vào Kafka (e.g. Debezium, JDBC Source).
 - **Sink Connector:** Đẩy dữ liệu từ Kafka ra đích (e.g. Elasticsearch Sink, Snowflake Sink).
 
-### 6.2 Debezium CDC (Change Data Capture)
-- Đọc trực tiếp **Transaction Log** ở tầng thấp nhất của DB (WAL của PostgreSQL hoặc Binlog của MySQL).
-- Các thay đổi `INSERT`, `UPDATE`, `DELETE` trên bảng được cấu hình có thể được chuyển thành change event. Độ trễ phụ thuộc DB, connector, snapshot, network và tải; không mặc định luôn chỉ vài mili-giây.
-- Ứng dụng: Tự động làm tươi Redis Cache, đồng bộ tìm kiếm sang Elasticsearch, hoặc chuyển dữ liệu về Data Warehouse.
+### 6.2 Debezium CDC (Change Data Capture) & Zero-Polling Transactional Outbox
+- **Nguyên lý cốt lõi:** Đọc trực tiếp **Transaction Log** ở tầng lưu trữ vật lý của Database (Write-Ahead Log - WAL của PostgreSQL với `plugin.name=pgoutput` hoặc Binlog của MySQL).
+- **Ứng dụng kinh điển: Nâng cấp Transactional Outbox sang Zero-Polling:**
+  - *Mô hình Polling truyền thống:* Service dùng `@Scheduled` chạy `SELECT ... FROM outbox_events WHERE status = 'PENDING'`. Độ trễ tối thiểu 1s, gây tải CPU và DB liên tục, tranh chấp row lock khi scale nhiều instance.
+  - *Mô hình Debezium CDC Outbox:*
+    1. Service chỉ việc `INSERT` vào bảng `outbox_events` trong cùng một transaction SQL với đơn hàng.
+    2. Ngay khi transaction commit, Debezium bắt sự kiện từ WAL trong vòng **10–20ms (sub-second)**.
+    3. Debezium sử dụng **Outbox Event Router SMT** (`io.debezium.transforms.outbox.EventRouter`) để:
+       - Tách trường `aggregate_id` làm Kafka Record Key.
+       - Tách trường `payload` làm Kafka Record Value (JSON sạch).
+       - Trích xuất `traceparent` thành Kafka Record Header để bảo toàn Distributed Tracing!
+       - Định tuyến thẳng vào topic đích (ví dụ `order-created-events`).
+  - *Cấu hình mẫu Debezium Outbox Connector:*
+    ```json
+    {
+      "name": "order-outbox-connector",
+      "config": {
+        "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+        "plugin.name": "pgoutput",
+        "database.hostname": "order-postgres-db",
+        "database.port": "5432",
+        "database.dbname": "orderdb",
+        "table.include.list": "public.outbox_events",
+        "transforms": "outbox",
+        "transforms.outbox.type": "io.debezium.transforms.outbox.EventRouter",
+        "transforms.outbox.table.field.event.key": "aggregate_id",
+        "transforms.outbox.table.field.event.payload": "payload",
+        "transforms.outbox.route.topic.replacement": "order-created-events",
+        "transforms.outbox.table.fields.additional.placement": "traceparent:header:traceparent"
+      }
+    }
+    ```
 
 ### 6.3 Vận Hành Kafka Connect
 - Hiểu quan hệ worker, connector và task; tăng `tasks.max` không đảm bảo source connector có thể chạy song song.

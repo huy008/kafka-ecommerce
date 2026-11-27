@@ -159,8 +159,10 @@ Mở từng cửa sổ PowerShell (hoặc chạy trong IDE) và khởi động c
 | 🌊 **Fraud Detection Service** | `8084` | [http://localhost:8084/swagger-ui.html](http://localhost:8084/swagger-ui.html) | Kafka Streams Engine phân tích gian lận 30s |
 | 📩 **Notification Service** | `8085` | [http://localhost:8085/swagger-ui.html](http://localhost:8085/swagger-ui.html) | Thông báo Email/SMS khách hàng |
 | 🏷️ **Voucher Service** | `8086` | [http://localhost:8086/swagger-ui.html](http://localhost:8086/swagger-ui.html) | Quản lý Voucher & Khuyến mãi |
+| ⚡ **Debezium Kafka Connect** | `8087` | [http://localhost:8087](http://localhost:8087) | CDC Engine stream WAL log sang Kafka (REST API) |
 | 📊 **Kafka UI Cluster** | `8089` | [http://localhost:8089](http://localhost:8089) | Giám sát Topics, Consumer Groups, Partitions, Offsets |
 | 🔍 **Zipkin Distributed Tracing** | `9411` | [http://localhost:9411](http://localhost:9411) | Truy vết luồng sự kiện phân tán End-to-End (TraceId / SpanId) |
+| 🐘 **Order PostgreSQL DB** | `5432` | `localhost:5432/orderdb` | Database hỗ trợ Logical WAL cho Debezium CDC |
 
 ---
 
@@ -228,3 +230,41 @@ Truy cập **[http://localhost:8080](http://localhost:8080)** để bấm trực
   1. Cả 4 đơn được đẩy lên topic `order-created-events`.
   2. `fraud-detection-service`: Kafka Streams Sliding Window 30s phát hiện $\ge 3$ đơn của cùng 1 user $\rightarrow$ Bắn `FraudAlertEvent` vào topic `fraud-alerts`.
   3. `order-service`: Lắng nghe cảnh báo $\rightarrow$ Tự động chuyển các đơn của user này sang trạng thái `FRAUD_SUSPECTED` để đóng băng tài khoản.
+
+---
+
+## ⚡ 7. Nâng Cấp Chuẩn Enterprise: Debezium CDC (Zero-Polling Transactional Outbox)
+
+Hệ thống hỗ trợ 2 chế độ xử lý Transactional Outbox:
+
+### 1. So Sánh Hai Mô Hình
+
+| Đặc tính | Polling Outbox (`@Scheduled`) | Debezium CDC (PostgreSQL WAL) |
+| :--- | :--- | :--- |
+| **Cơ chế** | Định kỳ 1s chạy query `SELECT ... FROM outbox_events WHERE status = 'PENDING'` | Đọc trực tiếp **Write-Ahead Log (WAL)** của PostgreSQL |
+| **Độ trễ (Latency)** | 1.000 ms (1 giây) | **10 – 20 mili-giây (Sub-second)** |
+| **Tải Database** | Gây tải liên tục câu query `SELECT` kể cả khi không có đơn hàng mới | **Zero-query load** (chỉ đọc file WAL từ đĩa, không can thiệp engine SQL) |
+| **Mở rộng (Scaling)** | Dễ tranh chấp lock hàng khi chạy nhiều instance `order-service` | Single connector stream tuần tự, hoàn toàn không khóa bảng |
+| **Phù hợp** | Môi trường Dev Local nhanh (In-memory H2) | **Môi trường Production chịu tải hàng triệu đơn** |
+
+### 2. Cách Kích Hoạt Chế Độ Debezium CDC
+
+1. **Khởi động Docker containers**:
+   ```powershell
+   docker compose up -d
+   ```
+   Lệnh này sẽ khởi động Kafka Broker (9092), Kafka UI (8089), Zipkin (9411), PostgreSQL (5432) và Debezium Connect (8087).
+
+2. **Đăng ký Debezium Outbox Connector**:
+   ```powershell
+   .\debezium\register-connector.ps1
+   ```
+   Script sẽ tự động đăng ký `order-outbox-connector` vào Kafka Connect REST API với Single Message Transform (SMT) `io.debezium.transforms.outbox.EventRouter`.
+
+3. **Khởi động Order Service ở chế độ CDC**:
+   ```powershell
+   .\start-all.ps1 -Cdc
+   ```
+   Khi bật cờ `-Cdc`, `order-service` sẽ:
+   - Kích hoạt Spring profile `cdc` (kết nối PostgreSQL `localhost:5432/orderdb`).
+   - Tự động tắt `@Scheduled` polling worker (`order.outbox.mode: cdc`), chuyển giao 100% nhiệm vụ bắn event cho Debezium CDC.

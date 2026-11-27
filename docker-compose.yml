@@ -67,6 +67,67 @@ services:
     networks:
       - ecommerce-network
 
+  # -------------------------------------------------------------
+  # 4. PostgreSQL for Order Service (CDC enabled via logical WAL)
+  # -------------------------------------------------------------
+  order-postgres-db:
+    image: postgres:16-alpine
+    container_name: ecommerce-order-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: orderdb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=logical"
+      - "-c"
+      - "max_wal_senders=10"
+      - "-c"
+      - "max_replication_slots=10"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orderdb || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ecommerce-network
+
+  # -------------------------------------------------------------
+  # 5. Debezium Kafka Connect (Change Data Capture Engine)
+  # REST API: http://localhost:8087
+  # -------------------------------------------------------------
+  debezium-connect:
+    image: quay.io/debezium/connect:2.6
+    container_name: ecommerce-debezium-connect
+    restart: unless-stopped
+    ports:
+      - "8087:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka:29092
+      GROUP_ID: 1
+      CONFIG_STORAGE_TOPIC: debezium_connect_configs
+      OFFSET_STORAGE_TOPIC: debezium_connect_offsets
+      STATUS_STORAGE_TOPIC: debezium_connect_statuses
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      order-postgres-db:
+        condition: service_healthy
+    networks:
+      - ecommerce-network
+
 networks:
   ecommerce-network:
     name: ecommerce-network
