@@ -3,13 +3,16 @@ package com.ecommerce.payment.service;
 import com.ecommerce.common.constant.KafkaTopicConstants;
 import com.ecommerce.common.event.*;
 import com.ecommerce.payment.entity.PaymentEntity;
+import com.ecommerce.payment.entity.PaymentOutboxEventEntity;
 import com.ecommerce.payment.entity.ProcessedEventEntity;
+import com.ecommerce.payment.repository.PaymentOutboxEventRepository;
 import com.ecommerce.payment.repository.PaymentRepository;
 import com.ecommerce.payment.repository.ProcessedEventRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
+import io.micrometer.tracing.Tracer;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,26 +21,50 @@ import java.util.UUID;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class PaymentService {
 
     private final PaymentRepository paymentRepository;
     private final ProcessedEventRepository processedEventRepository;
-    private final KafkaTemplate<String, String> kafkaTemplate;
+    private final PaymentOutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
+    private final Tracer tracer;
+
+    @Autowired
+    public PaymentService(PaymentRepository paymentRepository,
+                          ProcessedEventRepository processedEventRepository,
+                          PaymentOutboxEventRepository outboxEventRepository,
+                          ObjectMapper objectMapper,
+                          @Autowired(required = false) Tracer tracer) {
+        this.paymentRepository = paymentRepository;
+        this.processedEventRepository = processedEventRepository;
+        this.outboxEventRepository = outboxEventRepository;
+        this.objectMapper = objectMapper;
+        this.tracer = tracer;
+    }
+
+    public PaymentService(PaymentRepository paymentRepository,
+                          ProcessedEventRepository processedEventRepository,
+                          PaymentOutboxEventRepository outboxEventRepository,
+                          ObjectMapper objectMapper) {
+        this(paymentRepository, processedEventRepository, outboxEventRepository, objectMapper, null);
+    }
 
     /**
      * SAGA CHOREOGRAPHY: Processes payment upon receiving InventoryReservedEvent.
+     * Uses atomic ProcessedEvent PK guard + Transactional Outbox (zero Dual-Write).
      */
     @Transactional
     public void processPayment(InventoryReservedEvent event) {
         String eventId = event.getEventId();
 
-        // 1. IDEMPOTENT GUARD
+        // 1. Fast-path Idempotent Guard
         if (processedEventRepository.existsById(eventId)) {
             log.warn("🛡️ [Payment Idempotent Guard] Event {} already charged previously. Skipping duplicate charge!", eventId);
             return;
         }
+
+        // Atomic DB PK insertion: concurrent duplicate delivery fails with DataIntegrityViolationException & rolls back cleanly
+        processedEventRepository.saveAndFlush(new ProcessedEventEntity(eventId, "PaymentService"));
 
         String paymentId = "PAY-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         log.info("💳 [PaymentService] Processing payment for order: {} | Amount: {} VND | Method: {}",
@@ -62,9 +89,10 @@ public class PaymentService {
             );
             paymentRepository.save(payment);
 
-            // Publish PaymentFailedEvent
+            // Persist PaymentFailedEvent to Outbox in the same transaction
+            String failEventId = "EVT-PAY-FAIL-" + UUID.randomUUID().toString().substring(0, 8);
             PaymentFailedEvent failedEvent = new PaymentFailedEvent(
-                    "EVT-PAY-FAIL-" + UUID.randomUUID().toString().substring(0, 8),
+                    failEventId,
                     event.getOrderNumber(),
                     event.getCustomerId(),
                     event.getProductName(),
@@ -72,18 +100,21 @@ public class PaymentService {
                     event.getTotalAmount(),
                     failureReason
             );
-            sendKafkaEvent(KafkaTopicConstants.TOPIC_PAYMENT_FAILED, event.getCustomerId(), failedEvent);
+            saveOutboxEvent(failEventId, KafkaTopicConstants.TOPIC_PAYMENT_FAILED,
+                    event.getCustomerId(), event.getOrderNumber(), "PAYMENT_FAILED", failedEvent);
 
-            // TRIGGER SAGA COMPENSATION: Send InventoryReleaseCommand to release reserved stock in warehouse!
-            log.warn("⚡ [Saga Compensating Trigger] Fired inventory release compensation command for order: {}!", event.getOrderNumber());
+            // TRIGGER SAGA COMPENSATION via Outbox: InventoryReleaseCommand to release reserved stock!
+            log.warn("⚡ [Saga Compensating Trigger] Queued inventory release compensation command in outbox for order: {}!", event.getOrderNumber());
+            String releaseEventId = "EVT-COMP-REL-" + UUID.randomUUID().toString().substring(0, 8);
             InventoryReleaseCommand releaseCmd = new InventoryReleaseCommand(
-                    "EVT-COMP-REL-" + UUID.randomUUID().toString().substring(0, 8),
+                    releaseEventId,
                     event.getOrderNumber(),
                     event.getProductName(),
                     event.getQuantity(),
                     "Payment failed: " + failureReason
             );
-            sendKafkaEvent(KafkaTopicConstants.TOPIC_INVENTORY_RELEASE, event.getCustomerId(), releaseCmd);
+            saveOutboxEvent(releaseEventId, KafkaTopicConstants.TOPIC_INVENTORY_RELEASE,
+                    event.getCustomerId(), event.getOrderNumber(), "INVENTORY_RELEASE_COMMAND", releaseCmd);
 
         } else {
             // PAYMENT SUCCESSFUL
@@ -100,29 +131,42 @@ public class PaymentService {
             );
             paymentRepository.save(payment);
 
-            // Publish PaymentSuccessEvent
+            // Persist PaymentSuccessEvent to Outbox in the same transaction
+            String successEventId = "EVT-PAY-SUCC-" + UUID.randomUUID().toString().substring(0, 8);
             PaymentSuccessEvent successEvent = new PaymentSuccessEvent(
-                    "EVT-PAY-SUCC-" + UUID.randomUUID().toString().substring(0, 8),
+                    successEventId,
                     paymentId,
                     event.getOrderNumber(),
                     event.getCustomerId(),
                     event.getTotalAmount(),
                     event.getPaymentMethod()
             );
-            sendKafkaEvent(KafkaTopicConstants.TOPIC_PAYMENT_SUCCESS, event.getCustomerId(), successEvent);
+            saveOutboxEvent(successEventId, KafkaTopicConstants.TOPIC_PAYMENT_SUCCESS,
+                    event.getCustomerId(), event.getOrderNumber(), "PAYMENT_SUCCESS", successEvent);
         }
-
-        // Save Idempotency record
-        processedEventRepository.save(new ProcessedEventEntity(eventId, "PaymentService"));
     }
 
-    private void sendKafkaEvent(String topic, String key, Object payload) {
+    private void saveOutboxEvent(String eventId, String topic, String partitionKey,
+                                 String aggregateId, String eventType, Object payload) {
         try {
             String json = objectMapper.writeValueAsString(payload);
-            kafkaTemplate.send(topic, key, json);
-        } catch (Exception e) {
-            log.error("Error sending Kafka event to topic {}: {}", topic, e.getMessage());
+            String traceparent = currentTraceparent();
+            PaymentOutboxEventEntity outbox = new PaymentOutboxEventEntity(
+                    eventId, topic, partitionKey != null ? partitionKey : aggregateId,
+                    aggregateId, eventType, json, traceparent
+            );
+            outboxEventRepository.save(outbox);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Error serializing payment outbox payload", e);
         }
+    }
+
+    private String currentTraceparent() {
+        if (tracer != null && tracer.currentSpan() != null) {
+            var ctx = tracer.currentSpan().context();
+            return "00-" + ctx.traceId() + "-" + ctx.spanId() + "-01";
+        }
+        return null;
     }
 
     public List<PaymentEntity> getRecentPayments() {

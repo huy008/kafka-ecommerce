@@ -178,8 +178,11 @@ Hệ thống được thiết kế theo tiêu chuẩn công nghiệp hiện đ�
    - Khi gửi/nhận message qua Kafka, `traceparent` tự động được đóng gói vào Kafka Record Headers.
 3. **Giải pháp Transactional Outbox Context Propagation**:
    - Khi API Gateway gửi `POST /api/orders`, một `traceId` được sinh ra.
-   - `OrderService` lưu vết `traceparent` vào bảng `outbox_events` cùng transaction với đơn hàng.
-   - Khi `OutboxPublisher` chạy nền (background worker), nó lấy `traceparent` gốc nạp vào Kafka Header thay vì sinh trace mới, giúp luồng trace xuyên suốt từ HTTP REST đến tận Kafka Consumer và các bước bù trừ Saga!
+   - `OrderService`, `InventoryService`, `PaymentService` đều lưu vết `traceparent` vào bảng Outbox trong cùng SQL transaction với nghiệp vụ (**Zero Dual-Write**).
+   - Các `OutboxPublisher` chạy nền nạp `traceparent` gốc vào Kafka Header thông qua `OutboxRelaySupport`, giúp luồng trace xuyên suốt từ HTTP REST đến tận Kafka Consumer và các bước bù trừ Saga!
+4. **Độ Tin Cậy Dữ Liệu & Xử Lý Lỗi Kafka (Enterprise Reliability)**:
+   - **Dead Letter Queue (DLQ / DLT) & Exponential Backoff**: `KafkaReliabilityAutoConfiguration` tự động cấu hình `DefaultErrorHandler` với 3 lần retry theo cấp số nhân (`500ms -> 1s -> 2s`) cho lỗi tạm thời, và chuyển ngay Poison Pill (JSON hỏng / `IllegalArgumentException`) sang topic `<topic>.DLT`.
+   - **Optimistic Locking (`@Version`) & Atomic Idempotency**: Bảo vệ tồn kho, đơn hàng, thanh toán và voucher chống race condition và trùng lặp message.
 4. **Tương quan Log (MDC Log Correlation)**:
    - Mọi log console đều chứa pattern chuẩn: `INFO [order-service,traceId,spanId]`.
    - Bạn chỉ cần copy `traceId` từ terminal dán vào Zipkin (`http://localhost:9411`) để xem toàn bộ hành trình sự kiện (waterfall timeline).

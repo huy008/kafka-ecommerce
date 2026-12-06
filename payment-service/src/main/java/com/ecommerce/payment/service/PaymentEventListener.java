@@ -2,6 +2,7 @@ package com.ecommerce.payment.service;
 
 import com.ecommerce.common.constant.KafkaTopicConstants;
 import com.ecommerce.common.event.InventoryReservedEvent;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,15 +19,17 @@ public class PaymentEventListener {
     private final ObjectMapper objectMapper;
 
     /**
-     * Listens for InventoryReservedEvent -> Proceed to charge customer
+     * Listens for InventoryReservedEvent -> Proceed to charge customer.
+     * Exceptions propagate to DefaultErrorHandler for exponential backoff retries and DLT routing.
      */
     @KafkaListener(topics = KafkaTopicConstants.TOPIC_INVENTORY_RESERVED, groupId = "payment-service-group")
     public void onInventoryReserved(ConsumerRecord<String, String> record) {
+        InventoryReservedEvent event;
         try {
-            InventoryReservedEvent event = objectMapper.readValue(record.value(), InventoryReservedEvent.class);
-            paymentService.processPayment(event);
-        } catch (Exception e) {
-            log.error("Error processing InventoryReservedEvent in Payment Service: {}", e.getMessage());
+            event = objectMapper.readValue(record.value(), InventoryReservedEvent.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("Malformed InventoryReservedEvent payload: " + e.getMessage(), e);
         }
+        paymentService.processPayment(event);
     }
 }

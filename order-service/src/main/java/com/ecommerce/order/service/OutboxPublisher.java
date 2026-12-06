@@ -2,12 +2,12 @@ package com.ecommerce.order.service;
 
 import com.ecommerce.common.constant.KafkaTopicConstants;
 import com.ecommerce.common.event.OrderCreatedEvent;
+import com.ecommerce.common.kafka.OutboxRelaySupport;
 import com.ecommerce.order.entity.OutboxEventEntity;
 import com.ecommerce.order.repository.OutboxEventRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
@@ -15,10 +15,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Component
@@ -53,17 +51,13 @@ public class OutboxPublisher {
                 OrderCreatedEvent dto = objectMapper.readValue(outbox.getPayload(), OrderCreatedEvent.class);
                 String partitionKey = dto.getCustomerId();
 
-                ProducerRecord<String, String> record = new ProducerRecord<>(
+                SendResult<String, String> result = OutboxRelaySupport.sendWithTraceparent(
+                        kafkaTemplate,
                         KafkaTopicConstants.TOPIC_ORDER_CREATED,
                         partitionKey,
-                        outbox.getPayload()
+                        outbox.getPayload(),
+                        outbox.getTraceparent()
                 );
-
-                if (outbox.getTraceparent() != null && !outbox.getTraceparent().isBlank()) {
-                    record.headers().add("traceparent", outbox.getTraceparent().getBytes(StandardCharsets.UTF_8));
-                }
-
-                SendResult<String, String> result = kafkaTemplate.send(record).get(5, TimeUnit.SECONDS);
 
                 outbox.setStatus("SENT");
                 outbox.setSentAt(LocalDateTime.now());

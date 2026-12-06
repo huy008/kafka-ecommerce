@@ -1,6 +1,7 @@
 package com.ecommerce.inventory.controller;
 
 import com.ecommerce.inventory.entity.InventoryStockEntity;
+import com.ecommerce.inventory.repository.InventoryOutboxEventRepository;
 import com.ecommerce.inventory.repository.InventoryStockRepository;
 import com.ecommerce.inventory.repository.ProcessedEventRepository;
 import com.ecommerce.inventory.service.InventoryService;
@@ -23,6 +24,7 @@ public class InventoryController {
     private final InventoryService inventoryService;
     private final InventoryStockRepository stockRepository;
     private final ProcessedEventRepository processedEventRepository;
+    private final InventoryOutboxEventRepository outboxEventRepository;
 
     @GetMapping("/stocks")
     @Operation(summary = "Get real-time inventory stock list")
@@ -52,6 +54,9 @@ public class InventoryController {
         Map<String, Object> metrics = new HashMap<>();
         metrics.put("totalProducts", stockRepository.count());
         metrics.put("idempotentEventsProcessed", processedEventRepository.count());
+        metrics.put("outboxPending", outboxEventRepository.countByStatus("PENDING"));
+        metrics.put("outboxSent", outboxEventRepository.countByStatus("SENT"));
+        metrics.put("outboxFailed", outboxEventRepository.countByStatus("FAILED_MAX_RETRIES"));
         return ResponseEntity.ok(metrics);
     }
 }

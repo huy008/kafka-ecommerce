@@ -1,6 +1,7 @@
 package com.ecommerce.payment.controller;
 
 import com.ecommerce.payment.entity.PaymentEntity;
+import com.ecommerce.payment.repository.PaymentOutboxEventRepository;
 import com.ecommerce.payment.repository.PaymentRepository;
 import com.ecommerce.payment.repository.ProcessedEventRepository;
 import com.ecommerce.payment.service.PaymentService;
@@ -23,6 +24,7 @@ public class PaymentController {
     private final PaymentService paymentService;
     private final PaymentRepository paymentRepository;
     private final ProcessedEventRepository processedEventRepository;
+    private final PaymentOutboxEventRepository outboxEventRepository;
 
     @GetMapping
     @Operation(summary = "Get recent payment transactions")
@@ -38,6 +40,9 @@ public class PaymentController {
         metrics.put("successTransactions", paymentRepository.countByStatus("SUCCESS"));
         metrics.put("failedTransactions", paymentRepository.countByStatus("FAILED"));
         metrics.put("idempotentEventsProcessed", processedEventRepository.count());
+        metrics.put("outboxPending", outboxEventRepository.countByStatus("PENDING"));
+        metrics.put("outboxSent", outboxEventRepository.countByStatus("SENT"));
+        metrics.put("outboxFailed", outboxEventRepository.countByStatus("FAILED_MAX_RETRIES"));
         return ResponseEntity.ok(metrics);
     }
 }

@@ -2,6 +2,7 @@ package com.ecommerce.notification.service;
 
 import com.ecommerce.common.constant.KafkaTopicConstants;
 import com.ecommerce.common.event.*;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,17 +23,13 @@ public class NotificationEventListener {
      */
     @KafkaListener(topics = KafkaTopicConstants.TOPIC_PAYMENT_SUCCESS, groupId = "notification-service-group")
     public void onPaymentSuccess(ConsumerRecord<String, String> record) {
-        try {
-            PaymentSuccessEvent event = objectMapper.readValue(record.value(), PaymentSuccessEvent.class);
-            notificationService.sendNotification(
-                    "ORDER_CONFIRMED",
-                    event.getCustomerId(),
-                    "Order " + event.getOrderNumber() + " has been confirmed!",
-                    "Payment of " + String.format("%,.0f", event.getAmount()) + " VND via " + event.getPaymentMethod() + " succeeded. Your order is being packed."
-            );
-        } catch (Exception e) {
-            log.error("Error processing PaymentSuccessEvent: {}", e.getMessage());
-        }
+        PaymentSuccessEvent event = parsePayload(record.value(), PaymentSuccessEvent.class, "PaymentSuccessEvent");
+        notificationService.sendNotification(
+                "ORDER_CONFIRMED",
+                event.getCustomerId(),
+                "Order " + event.getOrderNumber() + " has been confirmed!",
+                "Payment of " + String.format("%,.0f", event.getAmount()) + " VND via " + event.getPaymentMethod() + " succeeded. Your order is being packed."
+        );
     }
 
     /**
@@ -40,17 +37,13 @@ public class NotificationEventListener {
      */
     @KafkaListener(topics = KafkaTopicConstants.TOPIC_INVENTORY_FAILED, groupId = "notification-service-group")
     public void onInventoryFailed(ConsumerRecord<String, String> record) {
-        try {
-            InventoryFailedEvent event = objectMapper.readValue(record.value(), InventoryFailedEvent.class);
-            notificationService.sendNotification(
-                    "OUT_OF_STOCK",
-                    event.getCustomerId(),
-                    "Order " + event.getOrderNumber() + " could not be completed due to out of stock!",
-                    "We are sorry, product '" + event.getProductName() + "' is currently out of stock. We apologize for the inconvenience."
-            );
-        } catch (Exception e) {
-            log.error("Error processing InventoryFailedEvent: {}", e.getMessage());
-        }
+        InventoryFailedEvent event = parsePayload(record.value(), InventoryFailedEvent.class, "InventoryFailedEvent");
+        notificationService.sendNotification(
+                "OUT_OF_STOCK",
+                event.getCustomerId(),
+                "Order " + event.getOrderNumber() + " could not be completed due to out of stock!",
+                "We are sorry, product '" + event.getProductName() + "' is currently out of stock. We apologize for the inconvenience."
+        );
     }
 
     /**
@@ -58,16 +51,20 @@ public class NotificationEventListener {
      */
     @KafkaListener(topics = KafkaTopicConstants.TOPIC_FRAUD_ALERTS, groupId = "notification-service-group")
     public void onFraudAlert(ConsumerRecord<String, String> record) {
+        FraudAlertEvent event = parsePayload(record.value(), FraudAlertEvent.class, "FraudAlertEvent");
+        notificationService.sendNotification(
+                "SECURITY_ALERT",
+                event.getCustomerId(),
+                "Security Warning: Suspicious activity detected on your account!",
+                event.getAlertReason()
+        );
+    }
+
+    private <T> T parsePayload(String json, Class<T> targetType, String eventName) {
         try {
-            FraudAlertEvent event = objectMapper.readValue(record.value(), FraudAlertEvent.class);
-            notificationService.sendNotification(
-                    "SECURITY_ALERT",
-                    event.getCustomerId(),
-                    "Security Warning: Suspicious activity detected on your account!",
-                    event.getAlertReason()
-            );
-        } catch (Exception e) {
-            log.error("Error processing FraudAlertEvent: {}", e.getMessage());
+            return objectMapper.readValue(json, targetType);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("Malformed " + eventName + " payload: " + e.getMessage(), e);
         }
     }
 }

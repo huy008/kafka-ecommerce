@@ -15,4 +15,5 @@ public final class KafkaTopicConstants {
     public static final String TOPIC_VOUCHER_RELEASE = "voucher-release-events"; // Compensating transaction (Release voucher)
     public static final String TOPIC_FRAUD_ALERTS = "fraud-alerts";
     public static final String TOPIC_ORDER_DLT = "order-events.DLT";
+    public static final String DLT_SUFFIX = ".DLT";
 }
