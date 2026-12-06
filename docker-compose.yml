@@ -128,6 +128,23 @@ services:
     networks:
       - ecommerce-network
 
+  # -------------------------------------------------------------
+  # 6. Identity & Access Management: Keycloak Server (OAuth2 / OIDC)
+  # Admin UI: http://localhost:8088 (admin / adminpassword)
+  # -------------------------------------------------------------
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0.5
+    container_name: ecommerce-keycloak
+    restart: unless-stopped
+    command: start-dev
+    ports:
+      - "8088:8080"
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: adminpassword
+    networks:
+      - ecommerce-network
+
 networks:
   ecommerce-network:
     name: ecommerce-network

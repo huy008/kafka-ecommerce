@@ -63,6 +63,10 @@
 
         <!-- RIGHT CONTROLS & STATUS -->
         <div class="flex items-center gap-2.5 flex-wrap">
+            <a href="http://localhost:8088" target="_blank" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-rose-300 transition flex items-center gap-1.5" title="Keycloak Identity & Access Management">
+                <i class="ph ph-shield-check text-sm text-rose-400"></i> Keycloak (8088)
+            </a>
+
             <a href="http://localhost:8087" target="_blank" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-emerald-300 transition flex items-center gap-1.5" title="Debezium Kafka Connect REST API">
                 <i class="ph ph-lightning text-sm text-emerald-400"></i> Debezium CDC (8087)
             </a>
@@ -86,6 +90,44 @@
     </header>
 
     <main class="max-w-7xl mx-auto px-6 mt-6 space-y-6">
+
+        <!-- JWT SECURITY & RBAC SIMULATOR BAR -->
+        <section class="glass-panel p-4 rounded-xl border border-indigo-500/30 bg-indigo-950/20 flex flex-wrap items-center justify-between gap-4 text-xs">
+            <div class="flex items-center gap-3 flex-wrap">
+                <div class="flex items-center gap-2">
+                    <span class="p-2 rounded-lg bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
+                        <i class="ph-bold ph-shield-check text-base"></i>
+                    </span>
+                    <div>
+                        <div class="font-bold text-slate-200">API Gateway JWT & RBAC Gatekeeper</div>
+                        <div class="text-[11px] text-slate-400">Chọn danh tính để thử nghiệm xác thực & phân quyền:</div>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2 bg-slate-900/80 p-1.5 rounded-lg border border-slate-800">
+                    <button id="btnRoleAdmin" onclick="setRole('ROLE_ADMIN')" class="px-2.5 py-1 rounded-md text-xs font-semibold hover:bg-slate-800 transition text-purple-300 flex items-center gap-1.5 bg-slate-800">
+                        <i class="ph-bold ph-shield text-purple-400"></i> Admin
+                    </button>
+                    <button id="btnRoleUser" onclick="setRole('ROLE_USER')" class="px-2.5 py-1 rounded-md text-xs font-semibold hover:bg-slate-800 transition text-blue-300 flex items-center gap-1.5">
+                        <i class="ph-bold ph-user text-blue-400"></i> User
+                    </button>
+                    <button id="btnRoleAnon" onclick="setRole('ANONYMOUS')" class="px-2.5 py-1 rounded-md text-xs font-semibold hover:bg-slate-800 transition text-rose-300 flex items-center gap-1.5">
+                        <i class="ph-bold ph-prohibit text-rose-400"></i> Anonymous (No Token)
+                    </button>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-3">
+                <div id="currentRoleBadge">
+                    <span class="bg-purple-500/20 text-purple-300 border border-purple-500/30 px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5">
+                        <i class="ph-bold ph-shield-check text-sm text-purple-400"></i> ROLE_ADMIN (admin_boss)
+                    </span>
+                </div>
+                <div id="tokenPreviewText" class="font-mono text-[10px] text-slate-400 bg-slate-900 px-2 py-1 rounded border border-slate-800 truncate max-w-xs" title="Bearer JWT Token">
+                    Loading token...
+                </div>
+            </div>
+        </section>
 
         <!-- 1. MICROSERVICES CLUSTER HEALTH STATUS PILLS -->
         <section class="glass-panel p-3.5 rounded-xl border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -531,12 +573,71 @@
             activeBtn.className = 'tab-btn px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 bg-accentBlue text-white shadow-md shadow-blue-500/20';
         }
 
+        // JWT & RBAC STATE
+        let activeToken = null;
+        let activeRole = 'ROLE_ADMIN';
+        let demoTokens = {};
+
+        async function initAuth() {
+            try {
+                const res = await fetch('/api/auth/demo-tokens');
+                demoTokens = await res.json();
+                setRole('ROLE_ADMIN');
+            } catch (e) {
+                console.warn('Could not load demo tokens', e);
+            }
+        }
+
+        function setRole(role) {
+            activeRole = role;
+            ['btnRoleAdmin', 'btnRoleUser', 'btnRoleAnon'].forEach(id => {
+                const btn = document.getElementById(id);
+                if (btn) btn.classList.remove('bg-slate-800', 'shadow');
+            });
+
+            if (role === 'ROLE_ADMIN') {
+                activeToken = demoTokens.adminToken;
+                document.getElementById('btnRoleAdmin').classList.add('bg-slate-800', 'shadow');
+                document.getElementById('currentRoleBadge').innerHTML = '<span class="bg-purple-500/20 text-purple-300 border border-purple-500/30 px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5"><i class="ph-bold ph-shield-check text-sm text-purple-400"></i> ROLE_ADMIN (admin_boss)</span>';
+                document.getElementById('tokenPreviewText').textContent = 'Bearer ' + (activeToken ? activeToken.substring(0, 24) + '...' : '');
+            } else if (role === 'ROLE_USER') {
+                activeToken = demoTokens.userToken;
+                document.getElementById('btnRoleUser').classList.add('bg-slate-800', 'shadow');
+                document.getElementById('currentRoleBadge').innerHTML = '<span class="bg-blue-500/20 text-blue-300 border border-blue-500/30 px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5"><i class="ph-bold ph-user text-sm text-blue-400"></i> ROLE_USER (customer_99)</span>';
+                document.getElementById('tokenPreviewText').textContent = 'Bearer ' + (activeToken ? activeToken.substring(0, 24) + '...' : '');
+            } else {
+                activeToken = null;
+                document.getElementById('btnRoleAnon').classList.add('bg-slate-800', 'shadow');
+                document.getElementById('currentRoleBadge').innerHTML = '<span class="bg-rose-500/20 text-rose-300 border border-rose-500/30 px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5"><i class="ph-bold ph-prohibit text-sm text-rose-400"></i> ANONYMOUS (No Token)</span>';
+                document.getElementById('tokenPreviewText').textContent = 'None (401 expected)';
+            }
+        }
+
+        function getAuthHeaders() {
+            const headers = { 'Content-Type': 'application/json' };
+            if (activeToken) {
+                headers['Authorization'] = 'Bearer ' + activeToken;
+            }
+            return headers;
+        }
+
         // SIMULATION ACTIONS
         async function simulateHappyPath() {
             try {
                 showToast('Kích hoạt Saga...', 'Khởi tạo đơn hàng Happy Path (MacBook Pro).', 'info');
-                const res = await fetch('/api/gateway/simulation/happy-path', { method: 'POST' });
+                const res = await fetch('/api/gateway/simulation/happy-path', {
+                    method: 'POST',
+                    headers: getAuthHeaders()
+                });
                 const json = await res.json();
+                if (res.status === 401) {
+                    showToast('401 Unauthorized!', json.message || 'Cần Bearer Token! Hãy chọn Admin/User ở trên.', 'error');
+                    return;
+                }
+                if (res.status === 403) {
+                    showToast('403 Forbidden!', json.message || 'Không có quyền truy cập!', 'error');
+                    return;
+                }
                 showToast('Saga Thành Công!', json.flow, 'success');
                 switchTab('ordersTab');
                 setTimeout(fetchDashboardData, 1200);
@@ -546,8 +647,19 @@
         async function simulateOutOfStock() {
             try {
                 showToast('Kích hoạt Saga...', 'Khởi tạo đơn hàng sản phẩm hết kho.', 'warning');
-                const res = await fetch('/api/gateway/simulation/out-of-stock', { method: 'POST' });
+                const res = await fetch('/api/gateway/simulation/out-of-stock', {
+                    method: 'POST',
+                    headers: getAuthHeaders()
+                });
                 const json = await res.json();
+                if (res.status === 401) {
+                    showToast('401 Unauthorized!', json.message || 'Cần Bearer Token!', 'error');
+                    return;
+                }
+                if (res.status === 403) {
+                    showToast('403 Forbidden!', json.message || 'Không có quyền truy cập!', 'error');
+                    return;
+                }
                 showToast('Kho Từ Chối!', json.flow, 'error');
                 switchTab('ordersTab');
                 setTimeout(fetchDashboardData, 1200);
@@ -557,8 +669,19 @@
         async function simulatePaymentFailure() {
             try {
                 showToast('Kích hoạt Saga Rollback...', 'Khởi tạo đơn hàng với lỗi thanh toán thẻ.', 'warning');
-                const res = await fetch('/api/gateway/simulation/payment-failure', { method: 'POST' });
+                const res = await fetch('/api/gateway/simulation/payment-failure', {
+                    method: 'POST',
+                    headers: getAuthHeaders()
+                });
                 const json = await res.json();
+                if (res.status === 401) {
+                    showToast('401 Unauthorized!', json.message || 'Cần Bearer Token!', 'error');
+                    return;
+                }
+                if (res.status === 403) {
+                    showToast('403 Forbidden!', json.message || 'Không có quyền truy cập!', 'error');
+                    return;
+                }
                 showToast('Saga Rollback Kích Hoạt!', json.flow, 'warning');
                 switchTab('paymentTab');
                 setTimeout(fetchDashboardData, 1500);
@@ -568,14 +691,26 @@
         async function simulateFraudAttack() {
             try {
                 showToast('Mô phỏng SPAM...', 'Bắn liên tiếp 4 đơn của hacker_99.', 'warning');
-                const res = await fetch('/api/gateway/simulation/fraud-attack?customerId=hacker_99', { method: 'POST' });
+                const res = await fetch('/api/gateway/simulation/fraud-attack?customerId=hacker_99', {
+                    method: 'POST',
+                    headers: getAuthHeaders()
+                });
                 const json = await res.json();
+                if (res.status === 401) {
+                    showToast('401 Unauthorized!', 'Yêu cầu đăng nhập JWT! Hãy chọn Admin ở thanh công cụ.', 'error');
+                    return;
+                }
+                if (res.status === 403) {
+                    showToast('403 Forbidden (RBAC chặn)!', 'Endpoint tấn công này chỉ dành riêng cho ROLE_ADMIN! (Hiện tại: ' + activeRole + ')', 'error');
+                    return;
+                }
                 showToast('Streams Phát Hiện Gian Lận!', json.flow, 'warning');
                 switchTab('fraudTab');
                 setTimeout(fetchDashboardData, 1500);
             } catch (e) { showToast('Lỗi', e.message, 'error'); }
         }
 
+        initAuth();
         fetchDashboardData();
         setInterval(fetchDashboardData, 2500);
     </script>

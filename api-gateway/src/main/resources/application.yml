@@ -21,6 +21,16 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 
+# JWT & Keycloak Security Configuration
+jwt:
+  secret: dGhpcy1pcy1hLXZlcnktc2VjdXJlLWFuZC1sb25nLWp3dC1zZWNyZXQta2V5LWZvci1lY29tbWVyY2UtZXZlbnRkcml2ZW4tbWljcm9zZXJ2aWNlcw==
+  expiration-ms: 86400000 # 24h
+
+keycloak:
+  enabled: false
+  auth-server-url: http://localhost:8088
+  realm: ecommerce-realm
+
 management:
   tracing:
     sampling:

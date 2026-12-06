@@ -1,5 +1,6 @@
 package com.ecommerce.gateway;
 
+import com.ecommerce.gateway.security.RestTemplateSecurityInterceptor;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.web.client.RestTemplateBuilder;
@@ -14,8 +15,10 @@ public class ApiGatewayApplication {
     }
 
     @Bean
-    public RestTemplate restTemplate(RestTemplateBuilder builder) {
-        return builder.build();
+    public RestTemplate restTemplate(RestTemplateBuilder builder, RestTemplateSecurityInterceptor securityInterceptor) {
+        return builder
+                .additionalInterceptors(securityInterceptor)
+                .build();
     }
 }
 
